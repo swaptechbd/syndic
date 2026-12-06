@@ -438,8 +438,7 @@ object Elevated {
         // A failed attempt leaves stale state in the manager; the loopback
         // attempt gets a fresh connection of its own.
         discardConnection()
-        val loopback = connection()
-        return if (connectOverLoopback(loopback)) loopback else null
+                return connectOverLoopback()
     }
 
     private fun wirelessDebuggingOn(): Boolean =
