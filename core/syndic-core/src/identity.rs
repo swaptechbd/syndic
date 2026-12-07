@@ -58,18 +58,42 @@ pub fn default_protector() -> Arc<dyn KeyProtector> {
 pub(crate) fn load_or_create(dir: &Path, protector: &dyn KeyProtector) -> Result<SecretKey> {
     let path = dir.join(FILE_NAME);
     match fs::read(&path) {
-        Ok(bytes) => decode(&bytes, protector),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let key = SecretKey::generate();
-            if protector.id() == 0 {
-                tracing::warn!("device key is stored without platform protection");
+        Ok(bytes) => match decode(&bytes, protector) {
+            Ok(key) => Ok(key),
+            Err(e) if e.to_string().contains("cannot unlock device key") => {
+                // The stored blob can no longer be decrypted (corrupt
+                // file, changed user profile, or an older build's
+                // entropy): quarantine it and start a fresh identity
+                // instead of refusing to launch. The device identity
+                // changes, so the phone must pair again.
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let quarantine = dir.join(format!("identity.key.corrupt-{stamp}"));
+                let _ = fs::rename(&path, &quarantine);
+                tracing::warn!(
+                    "stored device key could not be unlocked ({e}); quarantined as {} and creating a fresh identity",
+                    quarantine.display()
+                );
+                create_new(dir, protector)
             }
-            write_atomically(&path, &encode(&key, protector)?)?;
-            tracing::info!(device = %crate::device_id(&key.public()).short(), "created device identity");
-            Ok(key)
-        }
+            Err(e) => Err(e),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => create_new(dir, protector),
         Err(e) => Err(e.into()),
     }
+}
+
+fn create_new(dir: &Path, protector: &dyn KeyProtector) -> Result<SecretKey> {
+    let path = dir.join(FILE_NAME);
+    let key = SecretKey::generate();
+    if protector.id() == 0 {
+        tracing::warn!("device key is stored without platform protection");
+    }
+    write_atomically(&path, &encode(&key, protector)?)?;
+    tracing::info!(device = %crate::device_id(&key.public()).short(), "created device identity");
+    Ok(key)
 }
 
 fn encode(key: &SecretKey, protector: &dyn KeyProtector) -> Result<Vec<u8>> {
