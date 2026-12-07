@@ -72,7 +72,10 @@ pub(crate) fn load_or_create(dir: &Path, protector: &dyn KeyProtector) -> Result
                     .unwrap_or(0);
                 let quarantine = dir.join(format!("identity.key.corrupt-{stamp}"));
                 let _ = fs::rename(&path, &quarantine);
-                tracing::warn!("stored device key could not be unlocked ({e}); quarantined as {} and creating a fresh identity", quarantine.display());
+                tracing::warn!(
+                    "stored device key could not be unlocked ({e}); quarantined as {} and creating a fresh identity",
+                    quarantine.display()
+            );
                 create_new(dir, protector)
             }
             Err(e) => Err(e),
